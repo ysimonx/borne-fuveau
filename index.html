@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Prise Fuveau"><meta name="theme-color" content="#4a5266">
+<title>Prise Fuveau</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:18px/1.4 system-ui,sans-serif;color:#1b2333;background:#fff;min-height:100dvh;display:flex;flex-direction:column}
+#etat{flex:1;display:flex;flex-direction:column;justify-content:center;padding:max(32px,env(safe-area-inset-top)) 24px 32px;color:#fff;background:#4a5266}
+#etat.libre{background:#14589c}#etat.occupe{background:#a63c17}
+#nom{font-size:22px;font-weight:600}#mot{font-size:clamp(56px,19vw,104px);font-weight:750;line-height:1.05;margin:4px 0 8px}
+#depuis{font-size:22px}
+#bas{padding:20px 24px max(24px,env(safe-area-inset-bottom))}
+#bas p{margin:0 0 12px}#maj{color:#5a6275;font-size:15px}
+button{font:600 18px system-ui,sans-serif;width:100%;min-height:56px;border:0;border-radius:10px;background:#1b2333;color:#fff}
+button:focus-visible{outline:3px solid #14589c;outline-offset:3px}
+</style></head><body>
+<main id="etat" aria-live="polite"><div id="nom"></div><div id="mot">…</div><div id="depuis">Lecture en cours</div></main>
+<div id="bas"><p id="autre"></p><p id="trajet"></p><button id="go">Suivre mon trajet</button><p id="maj" style="margin:12px 0 0"></p><p style="margin:12px 0 0"><a href="statistiques.html" style="color:#14589c">Voir les heures où elle est souvent libre</a></p></div>
+<script>
+// ---- Réglages ----
+const PRISE = 'FRIZFEFAST14611';                       // la prise suivie
+const NOMS = {FRIZFEFAST14611:'Côté 1', FRIZFEFAST14613:'Côté 2'};
+const BORNE = {lat:43.46421, lon:5.60873};
+const ZONE_KM = 15;                                    // annonce vocale en deçà de cette distance
+const URL_FLUX = 'https://proxy.transport.data.gouv.fr/resource/consolidation-nationale-irve-dynamique';
+// ------------------
+const $ = id => document.getElementById(id);
+let etats = {}, erreur = '', lu = 0, enCours = false, trajet = false, ref = null, km = null, approche = false, annonce = '';
+
+async function lire(){
+  if (enCours) return; enCours = true;
+  try {
+    const r = await fetch(URL_FLUX, {cache:'no-store', signal:AbortSignal.timeout(45000)});
+    if (!r.ok) throw Error(r.status);
+    const n = {}; let dernier = 0;
+    for (const l of (await r.text()).split('\n')) {
+      if (!l.startsWith('FRIZF')) continue;
+      const [id, service, occ, h] = l.split(',');
+      const t = Date.parse(h.replace(' ','T').replace(/(\.\d{3})\d+/,'$1'));
+      if (t <= Date.now() + 6e4 && t > dernier) dernier = t;
+      if (NOMS[id]) n[id] = {etat: service==='en_service' && /^(libre|occupe)$/.test(occ) ? occ : 'inconnu', t};
+    }
+    if (Date.now() - dernier > 45*6e4) for (const k in n) n[k].etat = 'inconnu';   // flux figé
+    etats = n; lu = Date.now(); erreur = '';
+  } catch (e) { erreur = 'Dernière lecture impossible (réseau ou source).'; }
+  enCours = false; afficher(); annoncer();
+}
+const valeur = id => lu && Date.now()-lu < 10*6e4 && etats[id] ? etats[id].etat : 'inconnu';
+const MOTS = {libre:'Libre', occupe:'Occupée', inconnu:'Inconnu'};
+function duree(ms){const m=Math.max(0,Math.round(ms/6e4));return m<60?m+' min':m<2880?Math.floor(m/60)+' h '+String(m%60).padStart(2,'0'):Math.floor(m/1440)+' jours'}
+function afficher(){
+  const e = valeur(PRISE), autre = Object.keys(NOMS).find(k => k!==PRISE);
+  $('etat').className = e; $('nom').textContent = 'Fuveau, ' + NOMS[PRISE] + ' (' + PRISE.slice(-5) + ')';
+  $('mot').textContent = !lu ? (erreur ? 'Pas de données' : '…') : MOTS[e];
+  $('depuis').textContent = e!=='inconnu' ? 'depuis ' + duree(Date.now()-etats[PRISE].t) : !lu ? (erreur ? 'La page n’arrive pas à joindre la source. Ouvrez-la dans Safari ou Chrome, pas dans un aperçu.' : 'Lecture en cours') : 'État non disponible';
+  $('autre').textContent = !lu ? '' : NOMS[autre] + ' : ' + MOTS[valeur(autre)].toLowerCase();
+  $('maj').textContent = (erreur ? erreur+' ' : '') + (lu ? 'Lu à ' + new Date(lu).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}) : '');
+  if (trajet) $('trajet').textContent = km===null ? 'Recherche de la position' :
+    km.toFixed(1).replace('.',',') + ' km à vol d’oiseau' + (approche ? ', en approche' : '');
+}
+function distance(a,b){const r=Math.PI/180,x=(b.lon-a.lon)*r*Math.cos((a.lat+b.lat)/2*r),y=(b.lat-a.lat)*r;return 6371*Math.hypot(x,y)}
+function position(p){
+  km = distance({lat:p.coords.latitude, lon:p.coords.longitude}, BORNE);
+  if (ref===null) ref = km;
+  if (km < ref-.4) { approche = true; ref = km } else if (km > ref+.4) { approche = false; ref = km }
+  if (km < .3) approche = true;
+  afficher(); annoncer();
+}
+function dire(t){ if ('speechSynthesis' in window){const u=new SpeechSynthesisUtterance(t);u.lang='fr-FR';speechSynthesis.speak(u)} }
+function annoncer(){
+  if (!trajet || !approche || km > ZONE_KM || !lu) return;
+  const e = valeur(PRISE); if (e===annonce) return; annonce = e;       // une annonce, puis à chaque changement
+  dire('Prise de Fuveau, ' + NOMS[PRISE] + ', ' + {libre:'libre',occupe:'occupée',inconnu:'état inconnu'}[e]);
+}
+async function ecran(){ try { await navigator.wakeLock.request('screen') } catch(e){} }
+$('go').onclick = () => {
+  if (trajet) return location.reload();
+  if (!navigator.geolocation) { $('trajet').textContent = 'Position indisponible sur ce téléphone.'; return }
+  trajet = true; $('go').textContent = 'Arrêter le suivi'; dire('Suivi activé'); ecran(); afficher();
+  navigator.geolocation.watchPosition(position, () => { $('trajet').textContent = 'Position refusée ou indisponible.' }, {enableHighAccuracy:true, maximumAge:10000});
+};
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { lire(); if (trajet) ecran() } });
+setInterval(() => { if (!document.hidden && Date.now()-lu > (trajet && approche && km < ZONE_KM ? 115e3 : 295e3)) lire(); else afficher() }, 30000);
+afficher(); lire();
+</script></body></html>
