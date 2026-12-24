@@ -1,0 +1,50 @@
+name: Relevé de la borne
+
+on:
+  schedule:
+    - cron: "3-59/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: releve
+  cancel-in-progress: false
+
+jobs:
+  releve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment:
+      name: github-pages
+      url: ${{ steps.publication.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Relever et calculer
+        run: |
+          mkdir -p site
+          python3 borne_fuveau.py --une-fois --historique historique --page site/statistiques.html \
+            || echo "::warning::Relevé manqué, la source n'a pas répondu"
+          cp index.html site/index.html
+
+      - name: Enregistrer l'historique
+        run: |
+          [ -d historique ] || exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add historique
+          git diff --cached --quiet && exit 0
+          git commit -q -m "Relevé"
+          git pull -q --rebase
+          git push -q
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - id: publication
+        uses: actions/deploy-pages@v5
