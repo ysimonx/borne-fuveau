@@ -7,7 +7,7 @@ Aucun compte Izivia, aucune dépendance : Python 3.9+ suffit.
   python3 borne_fuveau.py                    relève toutes les 5 min, met à jour la page
   python3 borne_fuveau.py --une-fois         un seul relevé (pour cron)
   python3 borne_fuveau.py --rapport          reconstruit seulement la page
-  python3 borne_fuveau.py --ntfy mon-sujet   notifie (ntfy.sh) quand le côté 2 se libère
+  python3 borne_fuveau.py --ntfy mon-sujet   notifie (ntfy.sh) quand le côté 1 se libère
 """
 import argparse
 import csv
@@ -24,8 +24,8 @@ from zoneinfo import ZoneInfo
 
 URL = "https://proxy.transport.data.gouv.fr/resource/consolidation-nationale-irve-dynamique"
 PRISES = {                      # identifiant national -> nom affiché ; la 1re est la prise suivie
-    "FRIZFEFAST14613": "Côté 2",
     "FRIZFEFAST14611": "Côté 1",
+    "FRIZFEFAST14613": "Côté 2",
 }
 SUIVIE = next(iter(PRISES))
 RESEAU = "FRIZF"                # sert à vérifier que le flux Izivia est bien vivant
